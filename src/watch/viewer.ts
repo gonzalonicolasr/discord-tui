@@ -14,8 +14,8 @@ import { randomUUID } from "node:crypto";
 
 import { noResumeAfterStop } from "../golive/shim";
 import { negotiatedOf } from "../golive/stats";
-import { FRAME_FORMATS, H264_PT, VP8_PT, codecOfPt, isSupportedCodec, type VideoCodec } from "./codec";
-import { H264Depacketizer, RtpH264Stats, parseRtp } from "./h264";
+import { FRAME_FORMATS, H264_PT, VP8_PT, codecOfPt, isSupportedCodec, sniffVideoCodec, type VideoCodec } from "./codec";
+import { H264Depacketizer, RtpH264Stats, parseRtp, type RtpPacket } from "./h264";
 import { NackTracker, nackPacket } from "./nack";
 
 const DAVE_MAGIC = 0xfafa;
@@ -23,6 +23,12 @@ const DAVE_MAGIC = 0xfafa;
 export const FRAME_WAIT_MS = 450;
 /** Cada cuánto se revisan los NACK pendientes y los cuadros que ya esperaron demasiado. */
 const NACK_TICK_MS = 40;
+/** Paquetes nuevos seguidos del mismo códec que hacen falta para elegirlo, cambiarlo o avisar que no se puede ver. */
+export const CODEC_CONFIRM_PACKETS = 3;
+/** Si los bytes no dicen el códec (VP8 con descriptor mínimo), después de estos paquetes se sigue al payload type. */
+export const CODEC_FALLBACK_PACKETS = 30;
+
+const seqDiff = (a: number, b: number): number => ((a - b + 0x8000) & 0xffff) - 0x8000;
 
 export interface ViewerParams {
   guildId: string | null;
@@ -168,8 +174,16 @@ export function createViewerConnection(lib: ViewerLib, p: ViewerParams, events: 
   let stopped = false;
   let conn: any;
 
-  /** Códec del video que llega (por el PT del RTP); null hasta el primer paquete de video. */
+  /** Códec del video que llega (por los bytes del payload, ver codec.ts); null hasta decidirlo. */
   let codec: VideoCodec | null = null;
+  /** Número de secuencia más nuevo del video (para no cambiar de códec por un reenvío viejo). */
+  let newestSeq: number | null = null;
+  /**
+   * Paquetes que todavía no son del códec en uso (sin códec: los primeros; con códec: los de otro, nuevos y seguidos)
+   * y cuántos dicen cada códec. Se vacía con un paquete del códec en uso.
+   */
+  let held: Array<{ pkt: RtpPacket; resent: boolean }> = [];
+  let votes = new Map<string, number>();
   let depack = new H264Depacketizer(() => keyframe(), FRAME_WAIT_MS);
   /** Faltantes del video que miramos: se piden con NACK (RFC 4585) por el mismo camino que el PLI propio. */
   const nack = new NackTracker();
@@ -279,38 +293,75 @@ export function createViewerConnection(lib: ViewerLib, p: ViewerParams, events: 
       if (diag.rtpOtherSsrc.size < 4) diag.rtpOtherSsrc.add(pkt.ssrc);
       return;
     }
-    if (!isSupportedCodec(name)) {
-      // VP9/AV1/H265: no hay cómo verlo. Se avisa una vez (si no llegó ya video que sí se ve) en vez de quedarse
-      // en "esperando el video…".
-      if (!codec && !diag.unsupported) {
-        diag.unsupported = name;
-        // Fuera del callback de libdatachannel: el aviso corta la conexión (cierra la PeerConnection).
-        const t = setTimeout(() => !stopped && events.onUnsupportedCodec(name), 0);
-        (t as { unref?: () => void }).unref?.();
-      }
-      return;
-    }
-    if (name !== codec) useCodec(name);
     diag.rtpVideo++;
+    const fresh = newestSeq === null || seqDiff(pkt.sequence, newestSeq) > 0;
+    if (fresh) newestSeq = pkt.sequence;
     // El tracker sabe si este número faltaba: llegó como respuesta creíble al NACK, demasiado pronto después de
     // pedirlo (el original demorado) o desordenado antes de pedirlo.
     const filled = nack.received(pkt.sequence);
     if (filled === "resent") diag.recovered++;
     else if (filled === "stray") diag.stray++;
     else if (filled === "late") diag.late++;
-    else rx.observe(pkt, codec === "H264"); // los que tapan un hueco no cuentan como saltos de secuencia en rx/win
-    deliver(depack.push(pkt, filled === "resent"));
+    // Los que tapan un hueco no cuentan como saltos de secuencia en rx/win. El histograma de NAL se junta con
+    // cualquier PT: fbit/nal muestran en watch.diag qué llega de verdad (VP8 con X=1 cuenta en fbit).
+    else rx.observe(pkt);
+    const resent = filled === "resent";
+    // H264/VP8 por los bytes; si no lo dicen, el códec en uso. VP9/AV1/H265 solo por el PT.
+    const kind = isSupportedCodec(name) ? (sniffVideoCodec(pkt.payload) ?? codec) : name;
+    if (codec !== null && kind === codec) {
+      held = [];
+      votes.clear();
+      deliver(depack.push(pkt, resent));
+      return;
+    }
+    // De otro códec y viejo (p. ej. el reenvío de un NACK de antes del cambio): no cambia nada.
+    if (codec !== null && !fresh) return;
+    if (held.length < CODEC_FALLBACK_PACKETS) held.push({ pkt, resent });
+    if (kind !== null) votes.set(kind, (votes.get(kind) ?? 0) + 1);
+    const confirmed = [...votes.entries()].find(([, n]) => n >= CODEC_CONFIRM_PACKETS)?.[0];
+    if (confirmed) {
+      if (isSupportedCodec(confirmed)) useCodec(confirmed);
+      else unsupported(confirmed);
+    } else if (codec === null && held.length >= CODEC_FALLBACK_PACKETS && isSupportedCodec(name)) {
+      // Los bytes no lo dicen: se sigue al PT del paquete, que es lo que vino con el video (el op 4 del log de Gon
+      // decía H264 y el PT 105).
+      useCodec(name);
+    }
   }
 
   /**
-   * El primer paquete de video elige el códec. Si después cambia (el que transmite cambió de códec), se arranca un
-   * depacketizer nuevo (sus contadores del diag vuelven a 0) y se pide un keyframe.
+   * VP9/AV1/H265: no hay cómo verlo. Se avisa una vez, al principio o en medio de la transmisión, en vez de quedarse
+   * en "esperando el video…" o con la imagen congelada.
+   */
+  function unsupported(name: string): void {
+    held = [];
+    votes.clear();
+    if (diag.unsupported) return;
+    diag.unsupported = name;
+    // Fuera del callback de libdatachannel: el aviso corta la conexión (cierra la PeerConnection).
+    const t = setTimeout(() => !stopped && events.onUnsupportedCodec(name), 0);
+    (t as { unref?: () => void }).unref?.();
+  }
+
+  /**
+   * Elige el códec (o lo cambia: el que transmite cambió de códec). Depacketizer nuevo (sus contadores del diag vuelven
+   * a 0), se olvidan los NACK pendientes del anterior y se le pasan los paquetes que esperaban la decisión. Al
+   * cambiar, se pide un keyframe.
    */
   function useCodec(next: VideoCodec): void {
     const changed = codec !== null;
     codec = next;
     depack = new H264Depacketizer(() => keyframe(), nackOff ? 0 : FRAME_WAIT_MS, undefined, FRAME_FORMATS[next]);
     keyframesSeen = 0;
+    nack.clear();
+    const replay = held;
+    held = [];
+    votes.clear();
+    for (const h of replay) {
+      if (!isSupportedCodec(codecOfPt(h.pkt.payloadType) ?? "")) continue; // un VP9/AV1/H265 suelto
+      const sniffed = sniffVideoCodec(h.pkt.payload);
+      if (sniffed === null || sniffed === next) deliver(depack.push(h.pkt, h.resent));
+    }
     if (changed) keyframe();
   }
 

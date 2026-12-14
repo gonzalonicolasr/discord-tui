@@ -364,8 +364,7 @@ export class RtpH264Stats {
   /** Lo mismo desde la última llamada a `window()`. */
   private win = { n: 0, jumps: 0, gap: 0 };
 
-  /** `nal` = false para otro códec (VP8): cuenta secuencia, tamaños y cuadros, sin mirar tipos de NAL. */
-  observe(pkt: RtpPacket, nal = true): void {
+  observe(pkt: RtpPacket): void {
     this.n++;
     this.win.n++;
     if (pkt.marker) this.marker++;
@@ -391,7 +390,6 @@ export class RtpH264Stats {
       this.pad++;
       return;
     }
-    if (!nal) return;
     if (p[0]! & 0x80) {
       this.fbit++;
       return;

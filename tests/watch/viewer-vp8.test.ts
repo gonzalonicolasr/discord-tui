@@ -176,7 +176,7 @@ afterAll(() => {
   else process.env.NODE_TLS_REJECT_UNAUTHORIZED = tlsBefore;
 });
 
-test.skipIf(!hasVpx)("the op 4 says H264 but PT 105 arrives: the viewer picks VP8 by the payload type and hands VP8 frames that start on a keyframe", () => {
+test.skipIf(!hasVpx)("the op 4 says H264 and PT 105 arrives with VP8 bytes: the viewer picks VP8 and hands VP8 frames that start on a keyframe", () => {
   expect(diag.neg).toBe("H264/opus/v0/?");
   expect(diag.codec).toBe("VP8");
   expect(String(diag.pt)).toMatch(/^105:\d+$/); // ni un PT 106 crudo
@@ -203,7 +203,7 @@ test.skipIf(!hasVpx)("lost keyframe packets are NACKed and libdatachannel unwrap
   expect(diag.nackOff).toBe(false);
   expect(diag.lost.n).toBe(0);
   const rx = diag.rx as Record<string, unknown>;
-  expect(rx.nal).toBe(""); // en VP8 no se cuentan tipos de NAL
-  expect(rx.fbit).toBe(0);
+  expect(rx.nal).toBe("");
+  expect(rx.fbit).toBe(rx.n); // VP8 de libwebrtc: el descriptor con X=1 pone el "bit F" en todos (así se ve en el diag)
   expect(JSON.stringify(diag).length).toBeLessThan(1200); // watch.ts corta la línea del log en 1200
 });

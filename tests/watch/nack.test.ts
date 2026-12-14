@@ -99,3 +99,18 @@ test("useless: after NACK_USELESS_AFTER distinct numbers asked with fewer than 1
   lose(answering, 100, NACK_USELESS_AFTER, NACK_USELESS_AFTER / 10);
   expect(answering.useless).toBe(false); // 1 de cada 10 alcanza
 });
+
+test("clear() forgets the missing numbers (codec switch) but keeps tracking gaps after the newest one", () => {
+  let t = 0;
+  const n = new NackTracker(() => t);
+  n.received(1);
+  n.received(5); // faltan 2-4
+  expect(n.pending).toBe(3);
+  n.clear();
+  expect(n.pending).toBe(0);
+  t += NACK_REORDER_MS;
+  expect(n.due()).toEqual([]);
+  n.received(8); // faltan 6-7: el más nuevo visto sigue siendo 5
+  t += NACK_REORDER_MS;
+  expect(n.due()).toEqual([6, 7]);
+});

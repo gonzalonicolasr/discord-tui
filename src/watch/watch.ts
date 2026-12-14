@@ -127,6 +127,8 @@ export function createStreamWatcher(deps: {
   /** Códec para el que se abre el decodificador (el del último cuadro que llegó). */
   let decoderCodec: VideoCodec = "H264";
   let chain: Promise<void> = Promise.resolve();
+  /** Sube al cerrar el decodificador: lo que ya estaba en la cola para el anterior (otro códec) se tira. */
+  let decoderGen = 0;
   let queued = 0;
   let skipUntilKeyframe = true;
   let skippedSinceDrop = 0;
@@ -147,6 +149,7 @@ export function createStreamWatcher(deps: {
     const d = decoder;
     decoder = null;
     decoderOpening = null;
+    decoderGen++;
     // Después de lo que esté decodificando.
     void chain.then(() => d?.close());
     resetDecodeState();
@@ -198,8 +201,10 @@ export function createStreamWatcher(deps: {
       return;
     }
     queued++;
+    const gen = decoderGen;
     chain = chain
       .then(async () => {
+        if (gen !== decoderGen) return; // era para el decodificador que se cerró
         const dec = await ensureDecoder();
         if (!dec || active !== a) return;
         const want = now() - lastShown >= frameGapMs;

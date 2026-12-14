@@ -337,6 +337,25 @@ describe("decoding", () => {
     await s.watcher.stop();
   });
 
+  test("frames of the old codec still queued when the codec changes are dropped, not fed to the new decoder", async () => {
+    const VP8_KEY = new Uint8Array([0x50, 0x2a, 0x00, 0x9d, 0x01, 0x2a, 0x80, 0x02, 0x68, 0x01]);
+    const s = setup({ decodeMs: 20 });
+    await s.watcher.watch(RAGNAR);
+    s.discordAnswers();
+    await flush();
+    const conn = s.conns[0]!;
+    s.watcher.subscribe(640, 360, () => {});
+    conn.events.onFrame(IDR);
+    await flush(); // decodificando el IDR (20 ms)
+    conn.events.onFrame(P);
+    conn.events.onFrame(P); // en la cola mientras el IDR decodifica
+    conn.events.onFrame(VP8_KEY, "VP8");
+    await Bun.sleep(120);
+    expect(s.decoderCodecs).toEqual(["H264", "VP8"]);
+    expect(s.decoded.map((d) => d.au)).toEqual([IDR, VP8_KEY]); // los P de H264 no llegaron a ningún decoder
+    await s.watcher.stop();
+  });
+
   test("a decoder that can't keep up drops the queue and asks for a keyframe", async () => {
     const s = setup({ decodeMs: 20 });
     await s.watcher.watch(RAGNAR);

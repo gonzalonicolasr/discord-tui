@@ -392,13 +392,17 @@ access unit Annex-B con start codes de 4 bytes → `davey.decrypt(quien transmit
 sin DAVE o con passthrough) → node-av (libavcodec en el proceso, 2 hilos por slice, `AV_LOG_QUIET`) → RGBA achicado a la caja
 (10×20 px por celda, tope 960×540) → `NativeImagePool` + `source` del `<image>` (como los GIFs). Se decodifican todas las access
 units, se escalan como mucho 12 por segundo; con más de 30 en cola se tira todo y se pide keyframe. Sin la vista montada no se
-decodifica nada; al volver, keyframe. **Códec por payload type, no por el op 4** (2026-12-14: el op 4 decía `H264` y todo el RTP
-llegaba con PT 105 = VP8; el SFU no transcodifica): 101 → H264, 105 → VP8 (`vp8.ts`, RFC 7741: descriptor X/I/L/T/K, cuadro
+decodifica nada; al volver, keyframe. **Códec por los bytes del payload** (2026-12-14: el op 4 decía `H264` y todo el RTP
+llegaba con PT 105; no está probado si es VP8 o H264 con otro PT). El PT (101 H264, 105 VP8) y el op 4 son pistas; decide
+`sniffVideoCodec`: X=1 en el primer byte = descriptor VP8 de libwebrtc (en H264 es el bit F, siempre 0); F=0 con NAL 1-12/24/28
+= H264. Hacen falta `CODEC_CONFIRM_PACKETS` (3) paquetes nuevos seguidos para elegir o cambiar de códec (los reenvíos viejos del
+códec anterior no cambian nada; al cambiar se vacía el NackTracker y se tira la cola del decodificador viejo); si los bytes no
+dicen nada, a los 30 se sigue al PT. `rx` junta nal/fbit con cualquier PT (VP8 sale todo en `fbit`). VP8 (`vp8.ts`, RFC 7741: descriptor X/I/L/T/K, cuadro
 desde S=1/PID 0 hasta el marker, keyframe = bit P en 0 + `9d 01 2a`; DAVE deja en claro 10 bytes del keyframe y 1 del delta) con
 el mismo depacketizer, NACK y espera; el decodificador se abre para ese códec. VP8 + RTX 106 (`apt=105`) van en la oferta local,
 el op 1 y la SDP remota: sin declararlo libdatachannel entrega el RTX 106 crudo (probado a mano; `viewer-vp8.test.ts` prueba que declarado llega
 desenvuelto). PT 103/107/109
-(H265/VP9/AV1) o un op 4 con esos `video_codec`: se corta con aviso. `watch.diag` lleva `codec`.
+(H265/VP9/AV1), al principio o en medio (3 paquetes nuevos seguidos), o un op 4 con esos `video_codec`: se corta con aviso. `watch.diag` lleva `codec`.
 
 **Se corta solo** si: salís de la voz o cambiás de canal, el que transmite corta (`STREAM_DELETE` o su `self_stream: false` / se
 va del canal), el gateway queda `disconnected` o vuelve con sesión nueva, el WS del stream cierra con un código no reanudable,

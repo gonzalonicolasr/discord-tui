@@ -129,6 +129,11 @@ export class NackTracker {
     return `${Math.round(d[0]!)}/${Math.round(d[d.length >> 1]!)}/${Math.round(d[d.length - 1]!)}`;
   }
 
+  /** Olvida los faltantes (cambió el códec: lo que faltaba del anterior ya no sirve). Los contadores siguen. */
+  clear(): void {
+    this.missing.clear();
+  }
+
   /** Cuántos faltan ahora (para tests y diagnóstico). */
   get pending(): number {
     return this.missing.size;
