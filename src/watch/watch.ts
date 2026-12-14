@@ -6,7 +6,8 @@
  *
  * Los cuadros no pasan por el store (sería un render de Solid por cuadro): la vista se suscribe con `subscribe` y
  * recibe RGBA ya achicado a su caja. Sin suscriptores (vista oculta) no se decodifica nada; al volver se pide un
- * keyframe. Se decodifican todas las access units (H264 no deja saltear) y se escalan como mucho `maxFps` por segundo.
+ * keyframe. Se decodifican todos los cuadros (H264 y VP8 no dejan saltear) y se escalan como mucho `maxFps` por segundo.
+ * El decodificador se abre para el códec que llega (H264 o VP8, lo dice el visor con cada cuadro).
  */
 import { log } from "../log/logger";
 import { streamCloseMessage } from "../golive/errors";
@@ -14,8 +15,9 @@ import { streamKeyFor } from "../golive/shim";
 import type { Store } from "../store/store";
 import type { WatchState } from "../store/types";
 import { displayName } from "../ui/format";
-import { createH264Decoder, type DecodedFrame, type H264Decoder } from "./decode";
-import { hasIdr, KEYFRAME_PATIENCE, KEYFRAME_RETRY } from "./h264";
+import { isKeyframe, type VideoCodec } from "./codec";
+import { createVideoDecoder, type DecodedFrame, type VideoDecoder } from "./decode";
+import { KEYFRAME_PATIENCE, KEYFRAME_RETRY } from "./h264";
 import { createViewerConnection, loadViewerLib, type ViewerConnection, type ViewerEvents, type ViewerLib, type ViewerParams } from "./viewer";
 
 export interface WatchGateway {
@@ -101,7 +103,7 @@ export function createStreamWatcher(deps: {
   gateway: WatchGateway;
   loadLib?: () => Promise<ViewerLib>;
   connect?: (lib: ViewerLib, params: ViewerParams, events: ViewerEvents) => ViewerConnection;
-  createDecoder?: (width: number, height: number) => Promise<H264Decoder>;
+  createDecoder?: (width: number, height: number, codec: VideoCodec) => Promise<VideoDecoder>;
   timeoutMs?: number;
   maxFps?: number;
   now?: () => number;
@@ -109,7 +111,7 @@ export function createStreamWatcher(deps: {
   const { store, gateway } = deps;
   const loadLib = deps.loadLib ?? loadViewerLib;
   const connect = deps.connect ?? createViewerConnection;
-  const makeDecoder = deps.createDecoder ?? createH264Decoder;
+  const makeDecoder = deps.createDecoder ?? ((w: number, h: number, codec: VideoCodec) => createVideoDecoder(codec, w, h));
   const now = deps.now ?? (() => performance.now());
   const frameGapMs = 1000 / (deps.maxFps ?? 12);
   let lib: ViewerLib | null = null;
@@ -120,8 +122,10 @@ export function createStreamWatcher(deps: {
   // Decodificación (una sola, compartida por la vista que esté suscripta).
   const subscribers = new Set<(f: DecodedFrame) => void>();
   let box = { width: 640, height: 360 };
-  let decoder: H264Decoder | null = null;
-  let decoderOpening: Promise<H264Decoder | null> | null = null;
+  let decoder: VideoDecoder | null = null;
+  let decoderOpening: Promise<VideoDecoder | null> | null = null;
+  /** Códec para el que se abre el decodificador (el del último cuadro que llegó). */
+  let decoderCodec: VideoCodec = "H264";
   let chain: Promise<void> = Promise.resolve();
   let queued = 0;
   let skipUntilKeyframe = true;
@@ -165,17 +169,22 @@ export function createStreamWatcher(deps: {
 
   let decodedCounter: () => void = () => {};
 
-  function onFrame(a: Active, au: Uint8Array): void {
+  function onFrame(a: Active, au: Uint8Array, codec: VideoCodec): void {
     if (active !== a) return;
     if (store.getState().voice.watch.status === "connecting") setWatch({ status: "watching", error: null });
     if (subscribers.size === 0) {
       resetDecodeState(); // vista oculta: no se decodifica; al volver se espera un keyframe
       return;
     }
+    if (codec !== decoderCodec) {
+      // Otro códec: el decodificador abierto no sirve; se abre otro y se espera un keyframe.
+      closeDecoder();
+      decoderCodec = codec;
+    }
     if (skipUntilKeyframe) {
       // Después de tirar la cola: si el keyframe pedido no llega, se sigue igual (ver KEYFRAME_PATIENCE).
       // Sin decoder (vista recién vuelta) no hay de dónde seguir con P: solo se reintenta el keyframe.
-      if (!hasIdr(au) && !(++skippedSinceDrop >= KEYFRAME_PATIENCE && decoder)) {
+      if (!isKeyframe(codec, au) && !(++skippedSinceDrop >= KEYFRAME_PATIENCE && decoder)) {
         if (skippedSinceDrop % KEYFRAME_RETRY === 0) a.conn?.requestKeyframe();
         return;
       }
@@ -207,11 +216,11 @@ export function createStreamWatcher(deps: {
       });
   }
 
-  function ensureDecoder(): Promise<H264Decoder | null> {
+  function ensureDecoder(): Promise<VideoDecoder | null> {
     if (decoder) return Promise.resolve(decoder);
     if (decoderOpening) return decoderOpening;
     // Si se cerró (closeDecoder) mientras abría, esta apertura ya no es la vigente: se descarta.
-    const opening: Promise<H264Decoder | null> = makeDecoder(box.width, box.height).then(
+    const opening: Promise<VideoDecoder | null> = makeDecoder(box.width, box.height, decoderCodec).then(
       (d) => {
         if (decoderOpening !== opening) {
           d.close();
@@ -248,13 +257,13 @@ export function createStreamWatcher(deps: {
       lib,
       { guildId: a.guildId, channelId: a.channelId, meId: me, streamerId: a.userId, sessionId, rtcServerId: a.rtcServerId, streamKey: a.key, endpoint: a.server.endpoint, token: a.server.token },
       {
-        onFrame: (au) => onFrame(a, au),
+        onFrame: (au, codec = "H264") => onFrame(a, au, codec),
         onClose: (code) => {
           const text = streamCloseMessage(code);
           log.warn("watch.ws-closed", { close_code: code });
           if (text) finish(a, { text, level: "warn" });
         },
-        onUnsupportedCodec: (codec) => finish(a, { text: `la transmisión usa ${codec.slice(0, 10)}; por ahora solo se puede ver H264`, level: "warn" }),
+        onUnsupportedCodec: (codec) => finish(a, { text: `la transmisión usa ${codec.slice(0, 10)}; por ahora solo se puede ver H264 o VP8`, level: "warn" }),
       },
     );
     log.info("watch.connecting");

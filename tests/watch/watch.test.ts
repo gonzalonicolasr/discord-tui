@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { createStore, emptyState } from "../../src/store/store";
-import type { DecodedFrame, H264Decoder } from "../../src/watch/decode";
+import type { DecodedFrame, VideoDecoder } from "../../src/watch/decode";
 import type { ViewerEvents, ViewerParams } from "../../src/watch/viewer";
 import { WATCH_ERRORS, createStreamWatcher, watchDeleteMessage } from "../../src/watch/watch";
 import { fakeGateway } from "../fakes/fake-stream-server";
@@ -34,6 +34,7 @@ function setup(opts: { inVoice?: boolean; streaming?: boolean; decodeMs?: number
   const conns: Array<{ params: ViewerParams; events: ViewerEvents; stopped: boolean; keyframes: number }> = [];
   const decoded: Array<{ au: Uint8Array; want: boolean }> = [];
   let decoders = 0;
+  const decoderCodecs: string[] = [];
   let closed = 0;
   let clock = 0;
   const watcher = createStreamWatcher({
@@ -45,8 +46,9 @@ function setup(opts: { inVoice?: boolean; streaming?: boolean; decodeMs?: number
       conns.push(c);
       return { requestKeyframe: () => void c.keyframes++, stats: () => ({ packets: 0, frames: 0, dropped: 0, daveFailures: 0 }), stop: () => void (c.stopped = true) };
     },
-    createDecoder: async (): Promise<H264Decoder> => {
+    createDecoder: async (_w, _h, codec): Promise<VideoDecoder> => {
       decoders++;
+      decoderCodecs.push(codec);
       await opts.openDecoder?.();
       return {
         async decode(au, want) {
@@ -79,7 +81,7 @@ function setup(opts: { inVoice?: boolean; streaming?: boolean; decodeMs?: number
   };
   return {
     store, gw, watcher, conns, decoded, watch, notices, discordAnswers,
-    decoders: () => decoders, closed: () => closed, tick: (ms: number) => void (clock += ms),
+    decoders: () => decoders, decoderCodecs, closed: () => closed, tick: (ms: number) => void (clock += ms),
   };
 }
 
@@ -219,13 +221,13 @@ describe("stops by itself", () => {
     expect(s.conns[1]!.params.endpoint).toBe("other.example:443");
   });
 
-  test("a non-H264 stream stops with a message", async () => {
+  test("a stream in a codec we can't decode (AV1/VP9/H265) stops with a message", async () => {
     const s = setup();
     await s.watcher.watch(RAGNAR);
     s.discordAnswers();
     await flush();
     s.conns[0]!.events.onUnsupportedCodec("AV1");
-    expect(s.watch().error).toContain("solo se puede ver H264");
+    expect(s.watch()).toMatchObject({ status: "error", error: "la transmisión usa AV1; por ahora solo se puede ver H264 o VP8" });
   });
 });
 
@@ -307,6 +309,31 @@ describe("decoding", () => {
     await flush();
     expect(s.watch().status).toBe("watching");
     expect(s.notices()).not.toContain(WATCH_ERRORS.decoderFailed);
+    await s.watcher.stop();
+  });
+
+  test("VP8 frames open a VP8 decoder and wait for a VP8 keyframe; switching codec reopens the decoder", async () => {
+    const VP8_KEY = new Uint8Array([0x50, 0x2a, 0x00, 0x9d, 0x01, 0x2a, 0x80, 0x02, 0x68, 0x01]);
+    const VP8_DELTA = new Uint8Array([0x31, 0x02, 0x00, 9]);
+    const s = setup();
+    await s.watcher.watch(RAGNAR);
+    s.discordAnswers();
+    await flush();
+    const conn = s.conns[0]!;
+    s.watcher.subscribe(640, 360, () => {});
+    conn.events.onFrame(VP8_DELTA, "VP8"); // antes del keyframe: se tira
+    conn.events.onFrame(IDR, "VP8"); // un IDR de H264 no es keyframe VP8
+    conn.events.onFrame(VP8_KEY, "VP8");
+    conn.events.onFrame(VP8_DELTA, "VP8");
+    await flush();
+    expect(s.decoded.map((d) => d.au)).toEqual([VP8_KEY, VP8_DELTA]);
+    expect(s.decoderCodecs).toEqual(["VP8"]);
+    conn.events.onFrame(P, "H264"); // cambió de códec: decoder nuevo, desde un keyframe
+    conn.events.onFrame(IDR); // sin códec = H264
+    await flush();
+    expect(s.closed()).toBe(1);
+    expect(s.decoderCodecs).toEqual(["VP8", "H264"]);
+    expect(s.decoded.map((d) => d.au)).toEqual([VP8_KEY, VP8_DELTA, IDR]);
     await s.watcher.stop();
   });
 

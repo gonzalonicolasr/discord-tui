@@ -141,6 +141,16 @@ export function hasIdr(au: Uint8Array): boolean {
 
 const seqDiff = (a: number, b: number): number => ((a - b + 0x8000) & 0xffff) - 0x8000;
 
+/** Lo que cambia según el códec al juntar paquetes en cuadros (codec.ts tiene el de H264 y el de VP8). */
+export interface FrameFormat {
+  /** Arma el cuadro desde los payloads (en orden). null si quedó cortado. */
+  assemble(payloads: Uint8Array[]): Uint8Array | null;
+  /** ¿Es un keyframe? Solo puede mirar lo que DAVE deja en claro. */
+  isKeyframe(frame: Uint8Array): boolean;
+}
+
+const H264_FORMAT: FrameFormat = { assemble: assembleAccessUnit, isKeyframe: hasIdr };
+
 interface Pending {
   timestamp: number;
   packets: Map<number, RtpPacket>;
@@ -155,7 +165,8 @@ interface Pending {
 /**
  * Junta los paquetes RTP de un SSRC/payload type en access units. Reordena dentro de un cuadro (agrupa por
  * timestamp); un cuadro está completo cuando llegó el marker y no falta ningún número de secuencia desde el
- * final del cuadro anterior.
+ * final del cuadro anterior. El armado y el keyframe dependen del códec (`format`): H264 si no se dice; para VP8,
+ * FRAME_FORMATS.VP8 de codec.ts.
  */
 export class H264Depacketizer {
   private pending: Pending[] = [];
@@ -189,6 +200,7 @@ export class H264Depacketizer {
     /** Se puede bajar a 0 en marcha (el visor lo hace si el SFU no atiende el NACK). */
     public waitMs = 0,
     private readonly now: () => number = () => performance.now(),
+    private readonly format: FrameFormat = H264_FORMAT,
   ) {}
 
   /** Mete un paquete (`recovered`: llegó por reenvío); devuelve las access units que quedaron completas, en orden. */
@@ -233,13 +245,13 @@ export class H264Depacketizer {
         this.pending.shift();
         this.lastEndSeq = head.markerSeq!;
         const ordered = [...head.packets.values()].sort((a, b) => seqDiff(a.sequence, b.sequence)).map((p) => p.payload);
-        const au = assembleAccessUnit(ordered);
+        const au = this.format.assemble(ordered);
         if (!au) {
           this.lose();
           continue;
         }
         if (head.recovered) this.recovered++;
-        const idr = hasIdr(au);
+        const idr = this.format.isKeyframe(au);
         if (idr) this.keyframes++;
         if (this.needKeyframe && !idr) {
           this.skipped++;
@@ -352,7 +364,8 @@ export class RtpH264Stats {
   /** Lo mismo desde la última llamada a `window()`. */
   private win = { n: 0, jumps: 0, gap: 0 };
 
-  observe(pkt: RtpPacket): void {
+  /** `nal` = false para otro códec (VP8): cuenta secuencia, tamaños y cuadros, sin mirar tipos de NAL. */
+  observe(pkt: RtpPacket, nal = true): void {
     this.n++;
     this.win.n++;
     if (pkt.marker) this.marker++;
@@ -378,6 +391,7 @@ export class RtpH264Stats {
       this.pad++;
       return;
     }
+    if (!nal) return;
     if (p[0]! & 0x80) {
       this.fbit++;
       return;

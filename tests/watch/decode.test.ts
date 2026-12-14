@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { spawnClean } from "../../src/proc/spawn";
-import { createH264Decoder, fitBox } from "../../src/watch/decode";
+import { createH264Decoder, createVideoDecoder, fitBox } from "../../src/watch/decode";
 import { splitAnnexB } from "../../src/watch/h264";
 
 const hasFfmpeg = Bun.which("ffmpeg") !== null;
@@ -62,4 +62,31 @@ test.skipIf(!hasFfmpeg)("garbage input never throws and the decoder recovers on 
   const f = await dec.decode(aus[0]!, true);
   expect(f?.width).toBe(320);
   dec.close();
+});
+
+const hasVpx = hasFfmpeg && Bun.spawnSync(["ffmpeg", "-hide_banner", "-encoders"]).stdout.toString().includes("libvpx");
+
+test.skipIf(!hasVpx)("decodes synthetic VP8 (libvpx, the frames vp8.ts assembles) to RGBA fit to the box", async () => {
+  const ff = spawnClean(
+    ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:size=640x480:rate=30", "-frames:v", "6",
+      "-c:v", "libvpx", "-deadline", "realtime", "-g", "10", "-f", "ivf", "pipe:1"],
+    { stdout: "pipe" },
+  );
+  const ivf = Buffer.from(await new Response(ff.stdout as ReadableStream).arrayBuffer());
+  const frames: Uint8Array[] = [];
+  for (let o = 32; o + 12 <= ivf.length; o += 12 + ivf.readUInt32LE(o)) frames.push(ivf.subarray(o + 12, o + 12 + ivf.readUInt32LE(o)));
+  expect(frames.length).toBe(6);
+  const dec = await createVideoDecoder("VP8", 320, 320);
+  const shown = [];
+  for (const f of frames) {
+    const out = await dec.decode(f, true);
+    if (out) shown.push({ w: out.width, h: out.height, px: [...out.rgba.subarray(0, 4)] });
+  }
+  dec.close();
+  expect(shown.length).toBe(6);
+  expect(shown[0]).toMatchObject({ w: 320, h: 240 });
+  const [r, g, b] = shown[0]!.px;
+  expect(r!).toBeGreaterThan(200);
+  expect(g!).toBeLessThan(60);
+  expect(b!).toBeLessThan(60);
 });

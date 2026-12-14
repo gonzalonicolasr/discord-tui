@@ -14,11 +14,10 @@ import { randomUUID } from "node:crypto";
 
 import { noResumeAfterStop } from "../golive/shim";
 import { negotiatedOf } from "../golive/stats";
+import { FRAME_FORMATS, H264_PT, VP8_PT, codecOfPt, isSupportedCodec, type VideoCodec } from "./codec";
 import { H264Depacketizer, RtpH264Stats, parseRtp } from "./h264";
 import { NackTracker, nackPacket } from "./nack";
 
-/** El payload type H264 que ofrece la librería (CodecPayloadType.H264). */
-export const H264_PT = 101;
 const DAVE_MAGIC = 0xfafa;
 /** Cuánto espera un cuadro incompleto sus reenvíos (NACK/RTX) antes de tirarlo y pedir un keyframe. */
 export const FRAME_WAIT_MS = 450;
@@ -38,11 +37,11 @@ export interface ViewerParams {
 }
 
 export interface ViewerEvents {
-  /** Access unit H264 (Annex-B) ya descifrada. */
-  onFrame(au: Uint8Array): void;
+  /** Cuadro ya descifrado: access unit H264 (Annex-B) o cuadro VP8, según `codec` (H264 si no viene). */
+  onFrame(frame: Uint8Array, codec?: VideoCodec): void;
   /** WS del stream cerrado por Discord (código de cierre). */
   onClose(code: number): void;
-  /** El que transmite usa un códec que no decodificamos. */
+  /** El que transmite usa un códec que no decodificamos (op 4, o el payload type del RTP que llega). */
   onUnsupportedCodec(codec: string): void;
 }
 
@@ -106,7 +105,7 @@ export function viewerRemoteSdp(r: RemoteInfo, ssrcs: { audio: number | null; vi
     "a=ice-lite",
   ];
   const video = [
-    `m=video ${r.port} UDP/TLS/RTP/SAVPF ${H264_PT} ${H264_PT + 1}`,
+    `m=video ${r.port} UDP/TLS/RTP/SAVPF ${H264_PT} ${H264_PT + 1} ${VP8_PT} ${VP8_PT + 1}`,
     ...common.map((l) => (l === "%MID%" ? "a=mid:1" : l)),
     `a=rtpmap:${H264_PT} H264/90000`,
     `a=fmtp:${H264_PT} level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f`,
@@ -114,6 +113,12 @@ export function viewerRemoteSdp(r: RemoteInfo, ssrcs: { audio: number | null; vi
     `a=fmtp:${H264_PT + 1} apt=${H264_PT}`,
     `a=rtcp-fb:${H264_PT} nack pli`,
     `a=rtcp-fb:${H264_PT} ccm fir`,
+    // VP8: lo que llega si el que transmite manda VP8 (el SFU no transcodifica), con su RTX.
+    `a=rtpmap:${VP8_PT} VP8/90000`,
+    `a=rtpmap:${VP8_PT + 1} rtx/90000`,
+    `a=fmtp:${VP8_PT + 1} apt=${VP8_PT}`,
+    `a=rtcp-fb:${VP8_PT} nack pli`,
+    `a=rtcp-fb:${VP8_PT} ccm fir`,
     ...(ssrcs.video ? [`a=ssrc:${ssrcs.video} cname:stream`] : []),
     ...(ssrcs.rtx ? [`a=ssrc:${ssrcs.rtx} cname:stream`] : []),
     "a=ice-lite",
@@ -148,7 +153,7 @@ export function streamerSsrcs(d: any, streamerId: string, meId: string): { audio
 export function createViewerConnection(lib: ViewerLib, p: ViewerParams, events: ViewerEvents): ViewerConnection {
   const { PeerConnection, Audio, Video, RtcpReceivingSession } = lib.nodeDataChannel;
   const stats = { packets: 0, frames: 0, dropped: 0, daveFailures: 0 };
-  const diag = { ops: new Set<number>(), op12: 0, rtpVideo: 0, rtpOther: 0, rtpOtherSsrc: new Set<number>(), passthroughDrop: 0, notReadyDrop: 0, encrypted: 0, clear: 0, lastPt: -1, pli: 0, pliOk: 0, pliOwn: 0, wants: 0, nackPkts: 0, nackSent: 0, recovered: 0, stray: 0, late: 0 };
+  const diag = { unsupported: "", ops: new Set<number>(), op12: 0, rtpVideo: 0, rtpOther: 0, rtpOtherSsrc: new Set<number>(), passthroughDrop: 0, notReadyDrop: 0, encrypted: 0, clear: 0, lastPt: -1, pli: 0, pliOk: 0, pliOwn: 0, wants: 0, nackPkts: 0, nackSent: 0, recovered: 0, stray: 0, late: 0 };
   let ownSsrc = 0;
   /** Lo que llega por RTP del video que miramos (histograma de NAL, tamaños, saltos) y payload types vistos. */
   const rx = new RtpH264Stats();
@@ -163,7 +168,9 @@ export function createViewerConnection(lib: ViewerLib, p: ViewerParams, events: 
   let stopped = false;
   let conn: any;
 
-  const depack = new H264Depacketizer(() => keyframe(), FRAME_WAIT_MS);
+  /** Códec del video que llega (por el PT del RTP); null hasta el primer paquete de video. */
+  let codec: VideoCodec | null = null;
+  let depack = new H264Depacketizer(() => keyframe(), FRAME_WAIT_MS);
   /** Faltantes del video que miramos: se piden con NACK (RFC 4585) por el mismo camino que el PLI propio. */
   const nack = new NackTracker();
   const nackTimer = setInterval(() => {
@@ -262,15 +269,28 @@ export function createViewerConnection(lib: ViewerLib, p: ViewerParams, events: 
     stats.packets++;
     diag.lastPt = pkt.payloadType;
     if (pts.size < 8 || pts.has(pkt.payloadType)) pts.set(pkt.payloadType, (pts.get(pkt.payloadType) ?? 0) + 1);
-    // RTX (RFC 4588, PT 102 del SSRC rtx del op 12): libdatachannel ya lo desenvuelve y lo entrega acá como el
-    // paquete original (PT 101, SSRC del video, su número de secuencia); un PT 102 crudo no llega nunca
-    // (tests/watch/viewer-nack.test.ts). Igual que un reenvío con el mismo SSRC y secuencia.
-    if (pkt.payloadType !== H264_PT) return;
+    // RTX (RFC 4588, PT 102/106 del SSRC rtx del op 12): libdatachannel ya lo desenvuelve y lo entrega acá como el
+    // paquete original (PT 101/105, SSRC del video, su número de secuencia); un PT 102/106 crudo no llega nunca
+    // (tests/watch/viewer-nack.test.ts, viewer-vp8.test.ts). Igual que un reenvío con el mismo SSRC y secuencia.
+    const name = codecOfPt(pkt.payloadType);
+    if (!name) return;
     if (ssrcs.video && pkt.ssrc !== ssrcs.video) {
       diag.rtpOther++;
       if (diag.rtpOtherSsrc.size < 4) diag.rtpOtherSsrc.add(pkt.ssrc);
       return;
     }
+    if (!isSupportedCodec(name)) {
+      // VP9/AV1/H265: no hay cómo verlo. Se avisa una vez (si no llegó ya video que sí se ve) en vez de quedarse
+      // en "esperando el video…".
+      if (!codec && !diag.unsupported) {
+        diag.unsupported = name;
+        // Fuera del callback de libdatachannel: el aviso corta la conexión (cierra la PeerConnection).
+        const t = setTimeout(() => !stopped && events.onUnsupportedCodec(name), 0);
+        (t as { unref?: () => void }).unref?.();
+      }
+      return;
+    }
+    if (name !== codec) useCodec(name);
     diag.rtpVideo++;
     // El tracker sabe si este número faltaba: llegó como respuesta creíble al NACK, demasiado pronto después de
     // pedirlo (el original demorado) o desordenado antes de pedirlo.
@@ -278,8 +298,20 @@ export function createViewerConnection(lib: ViewerLib, p: ViewerParams, events: 
     if (filled === "resent") diag.recovered++;
     else if (filled === "stray") diag.stray++;
     else if (filled === "late") diag.late++;
-    else rx.observe(pkt); // los que tapan un hueco no cuentan como saltos de secuencia en rx/win
+    else rx.observe(pkt, codec === "H264"); // los que tapan un hueco no cuentan como saltos de secuencia en rx/win
     deliver(depack.push(pkt, filled === "resent"));
+  }
+
+  /**
+   * El primer paquete de video elige el códec. Si después cambia (el que transmite cambió de códec), se arranca un
+   * depacketizer nuevo (sus contadores del diag vuelven a 0) y se pide un keyframe.
+   */
+  function useCodec(next: VideoCodec): void {
+    const changed = codec !== null;
+    codec = next;
+    depack = new H264Depacketizer(() => keyframe(), nackOff ? 0 : FRAME_WAIT_MS, undefined, FRAME_FORMATS[next]);
+    keyframesSeen = 0;
+    if (changed) keyframe();
   }
 
   function deliver(aus: Uint8Array[]): void {
@@ -291,7 +323,7 @@ export function createViewerConnection(lib: ViewerLib, p: ViewerParams, events: 
       const plain = decrypt(au);
       if (!plain) continue;
       stats.frames++;
-      events.onFrame(plain);
+      events.onFrame(plain, codec ?? "H264");
     }
     stats.dropped = depack.dropped;
   }
@@ -333,6 +365,8 @@ export function createViewerConnection(lib: ViewerLib, p: ViewerParams, events: 
       const v = new Video("1", "SendRecv");
       v.addH264Codec(H264_PT);
       v.addRTXCodec(H264_PT + 1, H264_PT, 90_000);
+      v.addVP8Codec(VP8_PT);
+      v.addRTXCodec(VP8_PT + 1, VP8_PT, 90_000);
       audioTrack = pc.addTrack(a);
       videoTrack = pc.addTrack(v);
       // RR y PLI (requestKeyframe) los arma libdatachannel; el RTP pasa igual al onMessage.
@@ -347,6 +381,8 @@ export function createViewerConnection(lib: ViewerLib, p: ViewerParams, events: 
         const codecs = [
           { name: "opus", type: "audio", priority: 1000, payload_type: 120 },
           { name: "H264", type: "video", priority: 1000, payload_type: H264_PT, rtx_payload_type: H264_PT + 1, encode: false, decode: true },
+          // También VP8 (después de H264): igual llega si el que transmite lo usa, y así Discord sabe que lo vemos.
+          { name: "VP8", type: "video", priority: 2000, payload_type: VP8_PT, rtx_payload_type: VP8_PT + 1, encode: false, decode: true },
         ];
         this.sendOpcode(1, { protocol: "webrtc", codecs, data: sdp, sdp, rtc_connection_id: randomUUID() });
       });
@@ -359,7 +395,7 @@ export function createViewerConnection(lib: ViewerLib, p: ViewerParams, events: 
       (this as any)._daveProtocolVersion = d.dave_protocol_version;
       negotiated = negotiatedOf(d);
       this.initDave();
-      if (typeof d.video_codec === "string" && d.video_codec !== "H264") events.onUnsupportedCodec(d.video_codec);
+      if (typeof d.video_codec === "string" && !isSupportedCodec(d.video_codec)) events.onUnsupportedCodec(d.video_codec);
       remote = parseRemoteInfo(d.sdp);
       applyRemote(false);
       this.emit("select_protocol_ack");
@@ -424,6 +460,8 @@ export function createViewerConnection(lib: ViewerLib, p: ViewerParams, events: 
         track: trackOpen,
         dave: `${conn?.daveReady ? "lista" : "no"}/v${(conn as any)?._daveProtocolVersion ?? "?"}`,
         ssrcVideo: ssrcs.video,
+        // códec del RTP que llega (por su PT; "-" sin video todavía), o el que no se puede ver
+        codec: codec ?? (diag.unsupported || "-"),
         rtp: stats.packets,
         rtpVideo: diag.rtpVideo,
         rtpOther: diag.rtpOther,

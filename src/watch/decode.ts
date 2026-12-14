@@ -1,9 +1,11 @@
 /**
- * Decodificador H264 → RGBA para ver transmisiones, con node-av (libavcodec dentro del proceso, la misma copia que
- * ya trae @dank074/discord-video-stream). Recibe access units Annex-B enteras (las arma `h264.ts` desde el RTP) y
- * devuelve cuadros RGBA achicados a la caja pedida. H264 no se puede saltear cuadros al decodificar (los P
- * dependen del anterior): se decodifican todos y solo se escalan los que se van a mostrar (`wantFrame`).
+ * Decodificador H264/VP8 → RGBA para ver transmisiones, con node-av (libavcodec dentro del proceso, la misma copia que
+ * ya trae @dank074/discord-video-stream). Recibe cuadros enteros (access units Annex-B de `h264.ts` o cuadros VP8 de
+ * `vp8.ts`, armados desde el RTP) y devuelve cuadros RGBA achicados a la caja pedida. Ninguno de los dos deja
+ * saltear cuadros al decodificar (los P dependen del anterior): se decodifican todos y solo se escalan los que se
+ * van a mostrar (`wantFrame`).
  */
+import type { VideoCodec } from "./codec";
 
 export interface DecodedFrame {
   width: number;
@@ -12,9 +14,9 @@ export interface DecodedFrame {
   rgba: Uint8Array;
 }
 
-export interface H264Decoder {
+export interface VideoDecoder {
   /**
-   * Decodifica una access unit. Si `wantFrame` es false (o no sale cuadro), devuelve null sin escalar.
+   * Decodifica un cuadro (access unit H264 o cuadro VP8). Si `wantFrame` es false (o no sale cuadro), devuelve null sin escalar.
    * Asincrónico: libavcodec trabaja fuera del hilo de JS.
    */
   decode(au: Uint8Array, wantFrame: boolean): Promise<DecodedFrame | null>;
@@ -30,13 +32,17 @@ export function fitBox(srcW: number, srcH: number, maxW: number, maxH: number): 
   return { width: even(srcW), height: even(srcH) };
 }
 
-export async function createH264Decoder(maxWidth: number, maxHeight: number): Promise<H264Decoder> {
+export function createH264Decoder(maxWidth: number, maxHeight: number): Promise<VideoDecoder> {
+  return createVideoDecoder("H264", maxWidth, maxHeight);
+}
+
+export async function createVideoDecoder(kind: VideoCodec, maxWidth: number, maxHeight: number): Promise<VideoDecoder> {
   const av: any = await import("node-av");
   const c: any = await import("node-av/constants");
   // libav escribe a stderr ("non-existing PPS", "no frame!") y en la TUI eso ensucia la pantalla.
   av.Log.setLevel(c.AV_LOG_QUIET);
-  const codec = av.Codec.findDecoder(c.AV_CODEC_ID_H264);
-  if (!codec) throw new Error("sin decodificador H264");
+  const codec = av.Codec.findDecoder(kind === "VP8" ? c.AV_CODEC_ID_VP8 : c.AV_CODEC_ID_H264);
+  if (!codec) throw new Error(`sin decodificador ${kind}`);
   const ctx = new av.CodecContext();
   ctx.allocContext3(codec);
   // Hilos por slice (no por cuadro): sin la latencia extra de FF_THREAD_FRAME.
@@ -44,7 +50,7 @@ export async function createH264Decoder(maxWidth: number, maxHeight: number): Pr
   ctx.threadType = c.FF_THREAD_SLICE;
   ctx.setFlags(c.AV_CODEC_FLAG_LOW_DELAY);
   const ret = await ctx.open2(codec, null);
-  if (ret < 0) throw new Error(`no abre el decodificador H264 (${ret})`);
+  if (ret < 0) throw new Error(`no abre el decodificador ${kind} (${ret})`);
 
   const packet = new av.Packet();
   packet.alloc();

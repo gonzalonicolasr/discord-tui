@@ -392,7 +392,13 @@ access unit Annex-B con start codes de 4 bytes → `davey.decrypt(quien transmit
 sin DAVE o con passthrough) → node-av (libavcodec en el proceso, 2 hilos por slice, `AV_LOG_QUIET`) → RGBA achicado a la caja
 (10×20 px por celda, tope 960×540) → `NativeImagePool` + `source` del `<image>` (como los GIFs). Se decodifican todas las access
 units, se escalan como mucho 12 por segundo; con más de 30 en cola se tira todo y se pide keyframe. Sin la vista montada no se
-decodifica nada; al volver, keyframe. Solo H264: si el op 4 dice otro `video_codec` (VP8/VP9/AV1/H265) se corta con aviso.
+decodifica nada; al volver, keyframe. **Códec por payload type, no por el op 4** (2026-12-14: el op 4 decía `H264` y todo el RTP
+llegaba con PT 105 = VP8; el SFU no transcodifica): 101 → H264, 105 → VP8 (`vp8.ts`, RFC 7741: descriptor X/I/L/T/K, cuadro
+desde S=1/PID 0 hasta el marker, keyframe = bit P en 0 + `9d 01 2a`; DAVE deja en claro 10 bytes del keyframe y 1 del delta) con
+el mismo depacketizer, NACK y espera; el decodificador se abre para ese códec. VP8 + RTX 106 (`apt=105`) van en la oferta local,
+el op 1 y la SDP remota: sin declararlo libdatachannel entrega el RTX 106 crudo (probado a mano; `viewer-vp8.test.ts` prueba que declarado llega
+desenvuelto). PT 103/107/109
+(H265/VP9/AV1) o un op 4 con esos `video_codec`: se corta con aviso. `watch.diag` lleva `codec`.
 
 **Se corta solo** si: salís de la voz o cambiás de canal, el que transmite corta (`STREAM_DELETE` o su `self_stream: false` / se
 va del canal), el gateway queda `disconnected` o vuelve con sesión nueva, el WS del stream cierra con un código no reanudable,
