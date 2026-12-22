@@ -150,20 +150,31 @@ async function readAll(stream: ProcLike["stdout"]): Promise<string> {
   return new Response(stream).text();
 }
 
-/** Monitores de Hyprland; si no hay `hyprctl` (u otra cosa falla), uno solo: el predeterminado. */
-export async function listMonitors(env: CaptureEnv = defaultCaptureEnv, timeoutMs = 2_000): Promise<Monitor[]> {
-  if (!env.which("hyprctl")) return [DEFAULT_MONITOR];
+/** Corre `hyprctl … monitors -j`; [] si no contesta o no es la lista. */
+async function hyprMonitors(env: CaptureEnv, args: string[], timeoutMs: number): Promise<Monitor[]> {
   try {
-    const proc = env.spawn(["hyprctl", "monitors", "-j"], { stdout: "pipe", stderr: "ignore" });
+    const proc = env.spawn(["hyprctl", ...args, "monitors", "-j"], { stdout: "pipe", stderr: "ignore" });
     const timer = setTimeout(() => proc.kill("SIGKILL"), timeoutMs);
     const text = await readAll(proc.stdout);
     await proc.exited;
     clearTimeout(timer);
-    const monitors = parseHyprMonitors(JSON.parse(text));
-    return monitors.length > 0 ? monitors : [DEFAULT_MONITOR];
+    return parseHyprMonitors(JSON.parse(text));
   } catch {
-    return [DEFAULT_MONITOR];
+    return [];
   }
+}
+
+/**
+ * Monitores de Hyprland; si no hay `hyprctl` (u otra cosa falla), uno solo: el predeterminado.
+ * Si Hyprland se reinició, el HYPRLAND_INSTANCE_SIGNATURE heredado (p. ej. de un multiplexor que arrancó antes)
+ * apunta a una instancia muerta: se le pregunta a la que está viva (`-i 0`). Sin esto, con más de un monitor
+ * wf-recorder sale con "Failed to select output" y no se puede transmitir.
+ */
+export async function listMonitors(env: CaptureEnv = defaultCaptureEnv, timeoutMs = 2_000): Promise<Monitor[]> {
+  if (!env.which("hyprctl")) return [DEFAULT_MONITOR];
+  let monitors = await hyprMonitors(env, [], timeoutMs);
+  if (monitors.length === 0) monitors = await hyprMonitors(env, ["-i", "0"], timeoutMs);
+  return monitors.length > 0 ? monitors : [DEFAULT_MONITOR];
 }
 
 /**

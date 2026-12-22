@@ -98,6 +98,26 @@ describe("monitors", () => {
     expect(await listMonitors(envWith("[]"))).toEqual([DEFAULT_MONITOR]);
     expect(await listMonitors(envWith("[]", []))).toEqual([DEFAULT_MONITOR]);
   });
+
+  test("asks the live Hyprland instance when the one in the environment is gone", async () => {
+    // Hyprland se reinició y zcord corre con el HYPRLAND_INSTANCE_SIGNATURE viejo (p. ej. dentro de un multiplexor):
+    // `hyprctl monitors -j` no conecta y sin monitor wf-recorder no sabe cuál capturar si hay más de uno.
+    const calls: string[][] = [];
+    const env: CaptureEnv = {
+      which: has("hyprctl"),
+      exists: () => false,
+      spawn: (cmd) => {
+        calls.push(cmd);
+        const out = cmd.includes("-i") ? JSON.stringify([{ name: "DP-2", width: 1, height: 1 }]) : "Couldn't connect to .socket.sock";
+        return { pid: 1, stdout: new Response(out).body!, exited: Promise.resolve(0), kill() {} };
+      },
+    };
+    expect((await listMonitors(env)).map((m) => m.name)).toEqual(["DP-2"]);
+    expect(calls).toEqual([
+      ["hyprctl", "monitors", "-j"],
+      ["hyprctl", "-i", "0", "monitors", "-j"],
+    ]);
+  });
 });
 
 describe("commands", () => {
