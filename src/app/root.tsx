@@ -112,7 +112,7 @@ export function Root(props: RootProps): JSX.Element {
   });
 
   return (
-    <Show when={runtime()} fallback={<LoginScreen auth={auth} onPasteToken={onPasteToken} />}>
+    <Show when={runtime()} fallback={<LoginScreen auth={auth} onPasteToken={onPasteToken} theme={props.settings.theme} />}>
       {(active: Accessor<Runtime>) => (
         <App
           store={active().store}

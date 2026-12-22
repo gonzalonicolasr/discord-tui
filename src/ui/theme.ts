@@ -217,22 +217,22 @@ const BUILTIN: ThemeEntry[] = [
   {
     name: "kanagawa",
     label: "Kanagawa",
-    theme: themeFromPalette({ bg: "#1f1f28", panel: "#16161d", selection: "#2d4f67", faint: "#54546d", dim: "#8a8980", fg: "#dcd7ba", accent: "#7e9cd8", red: "#e46876", orange: "#ffa066", yellow: "#e6c384", green: "#98bb6c", cyan: "#7fb4ca", purple: "#957fb8", pink: "#d27e99" }),
+    theme: themeFromPalette({ bg: "#1f1f28", panel: "#16161d", selection: "#223249", faint: "#54546d", dim: "#8a8980", fg: "#dcd7ba", accent: "#7e9cd8", red: "#e46876", orange: "#ffa066", yellow: "#e6c384", green: "#98bb6c", cyan: "#7fb4ca", purple: "#957fb8", pink: "#d27e99" }),
   },
   {
     name: "everforest",
     label: "Everforest",
-    theme: themeFromPalette({ bg: "#2d353b", panel: "#232a2e", selection: "#475258", faint: "#4f585e", dim: "#859289", fg: "#d3c6aa", accent: "#7fbbb3", red: "#e67e80", orange: "#e69875", yellow: "#dbbc7f", green: "#a7c080", cyan: "#83c092", purple: "#d699b6" }),
+    theme: themeFromPalette({ bg: "#2d353b", panel: "#232a2e", selection: "#3a4448", faint: "#4f585e", dim: "#9da9a0", fg: "#d3c6aa", accent: "#7fbbb3", red: "#e67e80", orange: "#e69875", yellow: "#dbbc7f", green: "#a7c080", cyan: "#83c092", purple: "#d699b6" }),
   },
   {
     name: "one-dark",
     label: "One Dark",
-    theme: themeFromPalette({ bg: "#282c34", panel: "#21252b", selection: "#3e4451", faint: "#4b5263", dim: "#7f848e", fg: "#abb2bf", accent: "#61afef", red: "#e06c75", orange: "#d19a66", yellow: "#e5c07b", green: "#98c379", cyan: "#56b6c2", purple: "#c678dd" }),
+    theme: themeFromPalette({ bg: "#282c34", panel: "#21252b", selection: "#353b45", faint: "#4b5263", dim: "#8b929e", fg: "#abb2bf", accent: "#61afef", red: "#e06c75", orange: "#d19a66", yellow: "#e5c07b", green: "#98c379", cyan: "#56b6c2", purple: "#c678dd" }),
   },
   {
     name: "ayu-mirage",
     label: "Ayu Mirage",
-    theme: themeFromPalette({ bg: "#1f2430", panel: "#1a1f29", selection: "#33415e", faint: "#3d4455", dim: "#707a8c", fg: "#cbccc6", accent: "#73d0ff", red: "#f28779", orange: "#ffa759", yellow: "#ffd580", green: "#bae67e", cyan: "#5ccfe6", purple: "#d4bfff" }),
+    theme: themeFromPalette({ bg: "#1f2430", panel: "#1a1f29", selection: "#33415e", faint: "#4a5262", dim: "#8a9199", fg: "#cbccc6", accent: "#73d0ff", red: "#f28779", orange: "#ffa759", yellow: "#ffd580", green: "#bae67e", cyan: "#5ccfe6", purple: "#d4bfff" }),
   },
   {
     name: "github-dark",
@@ -247,12 +247,12 @@ const BUILTIN: ThemeEntry[] = [
   {
     name: "solarized-dark",
     label: "Solarized Dark",
-    theme: themeFromPalette({ bg: "#002b36", panel: "#00212b", selection: "#073642", faint: "#586e75", dim: "#839496", fg: "#eee8d5", accent: "#268bd2", red: "#dc322f", orange: "#cb4b16", yellow: "#b58900", green: "#859900", cyan: "#2aa198", purple: "#6c71c4", pink: "#d33682" }),
+    theme: themeFromPalette({ bg: "#002b36", panel: "#00212b", selection: "#073642", faint: "#586e75", dim: "#839496", fg: "#eee8d5", accent: "#4aa8e8", red: "#f07171", orange: "#e8733f", yellow: "#b58900", green: "#859900", cyan: "#2aa198", purple: "#8f93e6", pink: "#d33682" }),
   },
   {
     name: "rose-pine-dawn",
     label: "Rosé Pine Dawn (claro)",
-    theme: themeFromPalette({ bg: "#faf4ed", panel: "#fffaf3", selection: "#dfdad9", faint: "#cecacd", dim: "#797593", fg: "#575279", accent: "#7a5fa0", red: "#b4637a", orange: "#c4685f", yellow: "#b87a1c", green: "#3e8062", cyan: "#286983", purple: "#907aa9" }),
+    theme: themeFromPalette({ bg: "#faf4ed", panel: "#fffaf3", selection: "#dfdad9", faint: "#b9b5b9", dim: "#6f6b8a", fg: "#575279", accent: "#6f5594", red: "#a84f5e", orange: "#a8514b", yellow: "#8f610f", green: "#2f7358", cyan: "#286983", purple: "#6f6b8a" }),
   },
 ];
 

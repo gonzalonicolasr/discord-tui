@@ -1,7 +1,11 @@
 # Temas
 
-zcord trae seis temas: **oscuro** (Catppuccin Mocha, el de siempre), **claro** (Catppuccin Latte), **Gruvbox**,
-**Tokyo Night**, **Nord** y **Dracula**. Se elige en settings (`gs`) → *Apariencia* → *tema*: Enter o `l` pasa al
+zcord trae dieciséis temas. El predeterminado es **Dracula**. Los demás: **oscuro** (Catppuccin Mocha),
+**claro** (Catppuccin Latte), **Gruvbox**, **Tokyo Night**, **Nord**, **Catppuccin Macchiato**, **Rosé Pine**,
+**Kanagawa**, **Everforest**, **One Dark**, **Ayu Mirage**, **GitHub Dark**, **Synthwave**, **Solarized Dark** y
+**Rosé Pine Dawn** (claro). En algunos se aclararon u oscurecieron colores de la paleta original para que el texto
+se lea bien.
+Se elige en settings (`gs`) → *Apariencia* → *tema*: Enter o `l` pasa al
 siguiente y `h` vuelve al anterior. Se guarda solo.
 
 ## Agregar un tema propio
@@ -18,7 +22,7 @@ Para empezar, copiá [`docs/themes/kanagawa.json`](themes/kanagawa.json):
 
 ```sh
 mkdir -p ~/.config/zcord/themes
-cp docs/themes/kanagawa.json ~/.config/zcord/themes/
+cp docs/themes/kanagawa.json ~/.config/zcord/themes/mi-kanagawa.json
 ```
 
 ## Formato
@@ -38,7 +42,7 @@ Todo es opcional, pero tiene que haber `palette` o `colors`:
   `selection`, `faint`, `dim`, `fg`, `accent`, `red`, `orange`, `yellow`, `green`, `cyan` y `purple`; `pink` y
   `codeBg` son opcionales.
 - **`extends`**: si no hay `palette`, el tema parte de otro (uno incluido o uno tuyo que venga antes en orden
-  alfabético) y solo cambia lo que pongas en `colors`. Sin `extends`, parte del oscuro.
+  alfabético) y solo cambia lo que pongas en `colors`. Sin `extends`, parte del oscuro (Catppuccin Mocha), no del predeterminado.
 - **`colors`**: pisa colores sueltos, al final. Todos son `#rrggbb`:
 
 | campo | dónde se ve |
