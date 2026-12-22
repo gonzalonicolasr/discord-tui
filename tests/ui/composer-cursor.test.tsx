@@ -3,7 +3,7 @@ import { testRender } from "@opentui/solid";
 
 import type { Actions } from "../../src/actions";
 import { App } from "../../src/ui/App";
-import { THEMES } from "../../src/ui/theme";
+import { getTheme } from "../../src/ui/theme";
 import { RGBA } from "@opentui/core";
 import { buildDemoStore, DEMO } from "../../scripts/demo-state";
 
@@ -211,7 +211,7 @@ test("the cursor is drawn on the character, or as a block at the end", async () 
   const spans = t.captureSpans().lines[y]!.spans;
   const m = spans.find((span) => span.text === "m")!;
   const rest = spans.find((span) => span.text.startsWith("undo"))!;
-  const theme = THEMES[t.store.getState().settings.theme === "light" ? "light" : "dark"];
+  const theme = getTheme(t.store.getState().settings.theme);
   expect(m.bg.toString()).toBe(RGBA.fromHex(theme.modeInsert).toString());
   expect(m.fg.toString()).toBe(RGBA.fromHex(theme.bg).toString());
   expect(rest.bg.toString()).not.toBe(m.bg.toString());

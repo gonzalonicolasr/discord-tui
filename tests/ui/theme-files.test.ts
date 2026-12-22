@@ -11,9 +11,12 @@ const PALETTE = {
   accent: "#00aaff", red: "#ff0000", orange: "#ff8800", yellow: "#ffff00", green: "#00ff00", cyan: "#00ffff", purple: "#aa00ff",
 };
 
-test("built-in themes: dark, light plus gruvbox, tokyo-night, nord and dracula, all complete", () => {
+test("built-in themes: sixteen, all complete", () => {
   const names = themeEntries().map((e) => e.name);
-  expect(names).toEqual(["dark", "light", "gruvbox", "tokyo-night", "nord", "dracula"]);
+  expect(names).toEqual([
+    "dark", "light", "gruvbox", "tokyo-night", "nord", "dracula", "catppuccin-macchiato", "rose-pine", "kanagawa", "everforest",
+    "one-dark", "ayu-mirage", "github-dark", "synthwave", "solarized-dark", "rose-pine-dawn",
+  ]);
   for (const entry of themeEntries()) {
     for (const [key, value] of Object.entries(entry.theme)) {
       if (Array.isArray(value)) expect(value.length).toBeGreaterThan(0);
@@ -78,7 +81,7 @@ test("loadThemeDir reads the .json files in order, keeps going after a bad one, 
 
 test("registered themes join the cycle; an unknown saved name falls back to dark", () => {
   registerThemes([parseThemeFile(JSON.stringify({ palette: PALETTE }), "mio.json")]);
-  expect(cycleTheme("dracula", 1)).toBe("mio");
+  expect(cycleTheme("rose-pine-dawn", 1)).toBe("mio");
   expect(cycleTheme("mio", 1)).toBe("dark");
   expect(cycleTheme("dark", -1)).toBe("mio");
   expect(getTheme("borrado")).toBe(THEMES.dark);
@@ -88,8 +91,8 @@ test("registered themes join the cycle; an unknown saved name falls back to dark
 test("settings keep any valid theme name and drop garbage", () => {
   expect(parseSettings({ theme: "tokyo-night" }).theme).toBe("tokyo-night");
   expect(parseSettings({ theme: "mi-tema-2" }).theme).toBe("mi-tema-2");
-  expect(parseSettings({ theme: "../../etc" }).theme).toBe("dark");
-  expect(parseSettings({ theme: 42 }).theme).toBe("dark");
+  expect(parseSettings({ theme: "../../etc" }).theme).toBe("dracula");
+  expect(parseSettings({ theme: 42 }).theme).toBe("dracula");
 });
 
 test("the example theme in docs/themes parses", async () => {

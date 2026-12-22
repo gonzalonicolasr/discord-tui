@@ -62,7 +62,7 @@ export const DEFAULT_SETTINGS: Settings = {
   inputDevice: null,
   outputDevice: null,
   userVolumes: {},
-  theme: "dark",
+  theme: "dracula",
   idleAfterMinutes: 10,
   inlineImages: true,
   animateImages: true,

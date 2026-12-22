@@ -14,7 +14,7 @@ describe("THEMES", () => {
   test("useTheme follows store settings", () => {
     const store = createStore(emptyState());
     const theme = useTheme(store);
-    expect(theme()).toEqual(THEMES.dark);
+    expect(theme()).toEqual(getTheme("dracula"));
     store.dispatch({ type: "settings/set", patch: { theme: "light" } });
     expect(theme()).toEqual(THEMES.light);
   });

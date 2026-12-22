@@ -297,8 +297,8 @@ test("status bar buttons open the switcher, settings and help; clicks outside cl
 
   await click(h, "⚙ settings");
   expect(h.captureCharFrame()).toContain(" Settings ");
-  await click(h, "tema: oscuro");
-  expect(s.store.getState().settings.theme).toBe("light");
+  await click(h, "tema: Dracula");
+  expect(s.store.getState().settings.theme).toBe("catppuccin-macchiato");
   await click(h, "sensibilidad");
   await click(h, "▶", 2);
   expect(typeof s.store.getState().settings.vadSensitivity).toBe("number");
